@@ -3,9 +3,17 @@
 <package format="3">
   <name>marker_detection</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="subin@todo.todo">subin</maintainer>
+  <description>Estimate ArUco marker poses from RealSense color images.</description>
+  <maintainer email="chae@todo.todo">chae</maintainer>
   <license>Apache-2.0</license>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>cv_bridge</depend>
+  <depend>python3-opencv</depend>
+  <depend>python3-numpy</depend>
+  <exec_depend>python3-scipy</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
@@ -15,16 +23,4 @@
   <export>
     <build_type>ament_python</build_type>
   </export>
-<exec_depend>rclpy</exec_depend>
-<exec_depend>std_msgs</exec_depend>
-<exec_depend>geometry_msgs</exec_depend>
-<exec_depend>cv_bridge</exec_depend>
-
-<exec_depend>sensor_msgs</exec_depend>
-<exec_depend>python3-numpy</exec_depend>
-<exec_depend>python3-opencv</exec_depend>
-<exec_depend>python3-scipy</exec_depend>
-
 </package>
-
-

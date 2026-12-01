@@ -31,19 +31,17 @@ class SerialSubscriber(Node):
         if(Serflag):
            self.timer = self.create_timer(pub_period, self.publish_robot_state) 
 
-    def Serial_Task(self): #Serial task with arduino
+    def Serial_Task(self):
         send = [b"f", self.xdes, self.ydes, 0.0, 0.0, self.q1des, self.q2des, 0.0, 0.0]
         self.get_logger().info(f"Serial task with arduino...")
         try:
             floats = []
             for f in send:
-                # self.get_logger().info(f"type of {f}: {type(f)}")
                 if isinstance(f, float):    
                     data = struct.pack('f', f)
                     self.ser.write(data)
                 else:
                     self.ser.write(f)   
-            #Receive data from arduino        
             while self.ser.in_waiting < 32: 
                 pass
             for _ in range(8):

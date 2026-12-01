@@ -11,7 +11,6 @@ import pytest
 from twolink_control import serial_interface
 
 
-# Actual 32-byte board response captured while debugging this connection.
 STATE_SAMPLE = bytes.fromhex(
     '1d 1e 51 bd 3d b2 50 3d 72 5b f4 b9 8e b1 50 39 '
     '48 28 46 40 2a 4a 29 c0 00 10 a0 3b 00 10 a0 3b')
@@ -47,8 +46,6 @@ def test_joint_command_matches_firmware_and_requests_feedback():
         xdes=0.0, ydes=0.0, q1des=3.0, q2des=-2.5))
     packet = bridge.build_packet()
 
-    # Firmware accepts J followed by exactly 8 floats; a separate non-C/J
-    # byte is needed to set sendflag after completing the command.
     assert len(packet) == 34
     assert packet[:1] == b'J'
     assert struct.unpack('<8f', packet[1:33]) == (
@@ -130,8 +127,6 @@ def test_only_new_feedback_is_published():
 
 
 def diagnostic_packet():
-    # status1=1, enable requested/brake/seen, CAN age=3ms.
-    # status2=0xD, enable requested/brake/seen, CAN age=1200ms.
     motor1 = 1 | (1 << 4) | (1 << 5) | (1 << 6) | (3 << 8)
     motor2 = 0xD | (1 << 4) | (1 << 5) | (1 << 6) | (1200 << 8)
     flags = ord('J') | (1 << 8) | (1 << 9)
@@ -178,7 +173,6 @@ def test_delayed_diagnostic_is_not_mistaken_for_state():
 def test_old_firmware_disables_diagnostics_and_continues_state_polling():
     bridge = make_bridge()
     bridge.pending_request = b'D'
-    # Older firmware treats D as an ordinary R and returns positions.
     bridge.handle_response(STATE_SAMPLE)
     assert not bridge.board_diagnostics
     assert bridge.last_state is None
@@ -240,7 +234,7 @@ def test_stopped_board_remains_observable_before_first_state():
     bridge.handle_response(stopped)
     bridge.tx_and_publish()
     assert [call.args[0] for call in bridge.ser.write.call_args_list] == [b'D', b'D']
-    bridge.handle_response(diagnostic_packet())  # board is now running
+    bridge.handle_response(diagnostic_packet())
     bridge.tx_and_publish()
     assert bridge.ser.write.call_args.args == (b'R',)
     bridge.pub_robot_state.publish.assert_not_called()

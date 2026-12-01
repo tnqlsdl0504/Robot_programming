@@ -13,9 +13,9 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='subin',
-    maintainer_email='subin@todo.todo',
-    description='TODO: Package description',
+    maintainer='chae',
+    maintainer_email='chae@todo.todo',
+    description='Estimate ArUco marker poses from RealSense color images.',
     license='Apache-2.0',
     extras_require={
         'test': [
@@ -24,7 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-        'detection_realsense = marker_detection.aruco_detection_realsense:main',
+            'detection_realsense = marker_detection.aruco_detection_realsense:main',
         ],
     },
 )

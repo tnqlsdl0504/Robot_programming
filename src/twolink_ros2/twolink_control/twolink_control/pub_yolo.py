@@ -8,10 +8,8 @@ from geometry_msgs.msg import Point32
 class PosPublisher(Node):
     def __init__(self):
         super().__init__('command_node') 
-        # TODO
 
     def yolo_callback(self, msg):  
-        # TODO
         print('TODO')
         
     def update_position(self, stdscr):
@@ -27,7 +25,6 @@ class PosPublisher(Node):
             self.ydes = 0.0
             
         while rclpy.ok():
-            # stdscr.clear()
             key = stdscr.getch()
             if key == ord('e'):
                 self.q1des += 0.1

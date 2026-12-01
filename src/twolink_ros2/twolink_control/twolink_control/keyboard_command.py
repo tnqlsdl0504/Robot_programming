@@ -16,11 +16,9 @@ class PosPublisher(Node):
         self.q1des = None
         self.q2des = None
         self.command_active = False
-        # 현재 관절각 구독
         def feedback_callback(msg):
             self.q1_curr = msg.qpos1
             self.q2_curr = msg.qpos2
-            # 첫 피드백으로 두 관절의 목표각을 초기화한다.
             if self.q1des is None and self.q2des is None:
                 self.q1des = self.q1_curr
                 self.q2des = self.q2_curr
@@ -56,10 +54,8 @@ class PosPublisher(Node):
         if key not in (ord('e'), ord('d'), ord('r'), ord('f')):
             return
         if not self.command_active:
-            # Use the latest feedback when the first movement key is pressed.
             self.q1des = self.q1_curr
             self.q2des = self.q2_curr
-        # Accumulate the target even when feedback lags or the joint is stationary.
         if key == ord('e'):
             self.q1des += self.delta
         elif key == ord('d'):
@@ -73,7 +69,6 @@ class PosPublisher(Node):
     def display_position(self, stdscr):
         stdscr.clear()
         stdscr.addstr(0, 0, f"Current q1={self.q1_curr:.4f}, q2={self.q2_curr:.4f}")
-        # 표시만 current에 가장 가까운 동치 각도로 맞춘다 (2π 주기).
         q1des_display = self.q1_curr + (self.q1des - self.q1_curr + math.pi) % math.tau - math.pi if self.q1des is not None else None
         q2des_display = self.q2_curr + (self.q2des - self.q2_curr + math.pi) % math.tau - math.pi if self.q2des is not None else None
         q1des_str = f"{q1des_display:.4f}" if q1des_display is not None else "----"
@@ -88,7 +83,6 @@ class PosPublisher(Node):
 
     def publish_message(self):
         if not self.command_active or self.q1des is None or self.q2des is None:
-            # 아직 상태를 받지 못한 경우 publish를 건너뛴다
             return
         msg = CMD()
         msg.xdes = 0.0

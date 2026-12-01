@@ -65,7 +65,6 @@ def test_repeated_keys_accumulate_when_feedback_is_stationary(key, joint, direct
 
 def test_feedback_changes_and_switching_joints_preserve_accumulated_targets():
     keyboard = keyboard_with_feedback()
-    # Feedback follows only partway. Changing joints must retain both targets.
     steps = [
         ('e', (3.099, -2.6409), (3.199, -2.6409)),
         ('e', (3.12, -2.63), (3.299, -2.6409)),

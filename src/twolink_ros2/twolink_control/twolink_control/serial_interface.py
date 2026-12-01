@@ -53,14 +53,12 @@ class SerialSubscriber(Node):
         self.subscription = self.create_subscription(
             CMD, 'des_value', self.listener_callback, 10)
 
-        # 명령 값
         self.xdes = 0.0
         self.ydes = 0.0
         self.q1des = 0.0
         self.q2des = 0.0
         self.command_received = False
 
-        # 수신된 로봇 상태 (RX 스레드가 갱신)
         self.last_state = None
         self.state_lock = threading.Lock()
         self.rx_bytes = 0
@@ -75,30 +73,23 @@ class SerialSubscriber(Node):
         self.last_board_diagnostic = None
         self.last_board_diagnostic_time = None
         self.board_diagnostics = self.declare_parameter('board_diagnostics', True).value
-        # Probe D first: updated firmware can report why a stopped board is
-        # not answering R. Older firmware falls back to R after its first reply.
         self.next_diagnostic_time = 0.0
 
-        # 34-byte command/request + 32-byte response fit within 9600 baud at 10 Hz.
         pub_period = 0.1
         port = self.declare_parameter('port', '/dev/ttyACM0').value
         baudrate = self.declare_parameter('baudrate', 9600).value
 
         try:
             self.ser = serial.Serial(port, baudrate, timeout=0.01, write_timeout=0.2)
-            # Let an old partial command expire (firmware timeout: 100 ms), then
-            # discard pending replies before requesting fresh, headerless frames.
             time.sleep(0.15)
             self.ser.reset_input_buffer()
         except serial.SerialException as e:
             self.get_logger().error(f"Failed to connect to serial port: {e}")
             sys.exit(1)
 
-        # RX 스레드 시작
         self.rx_thread = threading.Thread(target=self.rx_loop, daemon=True)
         self.rx_thread.start()
 
-        # 타이머: 주기적으로 TX + publish
         self.timer = self.create_timer(pub_period, self.tx_and_publish)
         self.diagnostic_timer = self.create_timer(2.0, self.report_serial_status)
         self.get_logger().info(
@@ -174,10 +165,7 @@ class SerialSubscriber(Node):
             else:
                 self.get_logger().info(status)
 
-    # ---------------- Firmware protocol ----------------
     def build_packet(self, request=b'R') -> bytes:
-        # Any non-C/J byte requests state when firmware is outside a payload.
-        # Do not send zero joint targets before the first keyboard command.
         if not self.command_received:
             return request
         payload = struct.pack(
@@ -185,23 +173,17 @@ class SerialSubscriber(Node):
             self.xdes, self.ydes, 0.0, 0.0,
             self.q1des, self.q2des, 0.0, 0.0
         )
-        # A complete J command does not request feedback by itself.
         return b'J' + payload + request
 
     def parse_packet(self, data: bytes):
-        # sendRobotState(): x, y, vx, vy, q1, q2, dq1, dq2 (no header/CRC).
         if len(data) != 32:
             return None
         values = struct.unpack('<8f', data)
-        # A delayed diagnostic record must never be used as joint feedback,
-        # even if it arrives while an R response is expected.
         if values[0] == 12345.0 or not all(math.isfinite(value) for value in values):
             return None
         return values
 
     def handle_response(self, packet):
-        # Only one R/D request is outstanding, so a diagnostic reply cannot be
-        # mistaken for position feedback. Keep the slot until decoding finishes.
         with self.state_lock:
             request = self.pending_request
         if request == b'D':
@@ -226,7 +208,6 @@ class SerialSubscriber(Node):
                     self.last_packet_time = time.monotonic()
                 self.pending_request = None
 
-    # ---------------- RX 스레드 ----------------
     def rx_loop(self):
         """
         시리얼 수신 전용 스레드:
@@ -238,17 +219,14 @@ class SerialSubscriber(Node):
 
         while rclpy.ok() and not self.stop_event.is_set():
             try:
-                # No busy loop while idle; read one byte with the serial timeout.
                 n = self.ser.in_waiting
                 chunk = self.ser.read(max(1, n))
                 if chunk:
                     with self.state_lock:
                         self.rx_bytes += len(chunk)
-                        # 최근 원시 바이트를 보관한다. 패킷 경계와 일치하지 않을 수 있다.
                         self.rx_preview = (self.rx_preview + chunk)[-96:]
                     buf.extend(chunk)
 
-                # 패킷 파싱 루프
                 while len(buf) >= 32:
                     packet = bytes(buf[:32])
                     del buf[:32]
@@ -261,9 +239,7 @@ class SerialSubscriber(Node):
                 self.get_logger().error(f"RX loop error: {e}")
                 self.stop_event.wait(0.1)
 
-    # ---------------- TX + Publish ----------------
     def tx_and_publish(self):
-        # 1) Complete each reply before issuing a different request type.
         request = None
         now = time.monotonic()
         with self.state_lock:
@@ -278,8 +254,6 @@ class SerialSubscriber(Node):
                 self.pending_request = request
                 self.pending_request_time = now
             elif now - self.pending_request_time >= 0.5:
-                # Retry the SAME response type after a lost request/reply.
-                # Changing R to D here would make headerless replies ambiguous.
                 request = self.pending_request
                 self.pending_request_time = now
         if request is not None:
@@ -291,13 +265,11 @@ class SerialSubscriber(Node):
                 self.get_logger().error(f"TX error: {e}")
                 return
 
-        # 2) 가장 최근 상태값을 읽어와서 publish
         with self.state_lock:
             state = self.last_state
             packet_number = self.rx_packets
 
         if state is None or packet_number == self.last_published_packet:
-            # Publish only newly received state, not stale cached feedback.
             return
 
         x, y, xv, yv, q1, q2, q1v, q2v = state
@@ -319,7 +291,6 @@ class SerialSubscriber(Node):
         self.pub_robot_state.publish(msg)
         self.last_published_packet = packet_number
 
-    # ---------------- ROS 콜백 ----------------
     def listener_callback(self, cmd: CMD):
         values = (cmd.xdes, cmd.ydes, cmd.q1des, cmd.q2des)
         if not all(math.isfinite(value) for value in values):
