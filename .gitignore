@@ -1,0 +1,29 @@
+# ROS2
+/build/
+/install/
+/log/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# VS Code
+.vscode/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# 원본 압축파일
+/twolink_gazebo.zip
+
+# 비밀 정보
+.env
+
+# macOS
+.DS_Store
+
+# External ROS2 packages
+/src/usb_cam/
