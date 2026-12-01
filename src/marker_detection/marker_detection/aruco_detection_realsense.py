@@ -1,5 +1,6 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 
 from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import Pose
@@ -22,10 +23,12 @@ class ArucoDetectorNode_Realsense(Node):
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco_params = cv2.aruco.DetectorParameters_create()
         self.marker_length = 0.06 # m
+        # 추종할 마커 ID
+        self.target_id = 0
 
         # Subscriber
-        self.image_sub = self.create_subscription(Image, 'camera/camera/color/image_raw', self.image_callback, 10)
-        self.cam_info_sub = self.create_subscription(CameraInfo, 'camera/camera/color/camera_info', self.camera_info_callback, 10)
+        self.image_sub = self.create_subscription(Image, 'camera/camera/color/image_raw', self.image_callback, qos_profile_sensor_data, 10)
+        self.cam_info_sub = self.create_subscription(CameraInfo, 'camera/camera/color/camera_info', self.camera_info_callback, qos_profile_sensor_data, 10)
 
         # Publisher
         self.image_pub = self.create_publisher(Image, 'aruco/image', 10)
@@ -41,12 +44,17 @@ class ArucoDetectorNode_Realsense(Node):
             self.dist_coeffs = D
             self.get_logger().info('CameraInfo OK ~~')
 
-    def image_callback(self, msg): # Image를 받는면 실행되는 callback 함수
+    def image_callback(self, msg):
+
+        # 카메라 내부 파라미터 수신 확인
         if self.camera_matrix is None or self.dist_coeffs is None:
             return
 
-        # ROS Image -> OpenCV 이미지
-        frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        # ROS Image -> OpenCV Image
+        frame = self.bridge.imgmsg_to_cv2(
+            msg, desired_encoding='bgr8'
+        )
+
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
         # 아루코 마커 검출
@@ -56,57 +64,111 @@ class ArucoDetectorNode_Realsense(Node):
             parameters=self.aruco_params
         )
 
-        if ids is not None and len(ids) > 0: # 마커 검출에 성공했다면?
-            # 마커 3차원 위치 추정
-            rvec, tvec, quaternion = self.my_estimatePoseSingleMarkers(corners, ids)
+        if ids is not None and len(ids) > 0:
 
-             # 마커 그리기
-            cv2.aruco.drawDetectedMarkers(frame, corners, ids)
-            # 좌표축 그리기 (x: 빨강, y: 초록, z: 파랑)
-            cv2.drawFrameAxes(frame, self.camera_matrix, self.dist_coeffs, rvec, tvec, self.marker_length * 0.5)
+            # 검출된 마커의 경계 표시
+            cv2.aruco.drawDetectedMarkers(
+                frame, corners, ids
+            )
 
-            tvec = tvec.flatten()       
+            # 목표 마커 위치 및 자세 추정
+            result = self.my_estimatePoseSingleMarkers(
+                corners, ids
+            )
 
-            # 결과 Publish
-            pose_msg = Pose()
-            pose_msg.position.x = tvec[0]
-            pose_msg.position.y = tvec[1]
-            pose_msg.position.z = tvec[2]
-            pose_msg.orientation.x = quaternion[0]
-            pose_msg.orientation.y = quaternion[1]
-            pose_msg.orientation.z = quaternion[2]
-            pose_msg.orientation.w = quaternion[3]
-            self.pose_pub.publish(pose_msg)
+            # 자세 추정에 성공한 경우에만 실행
+            if result is not None:
 
-            self.get_logger().info(f'{pose_msg.position}, {pose_msg.orientation}')
+                rvec, tvec, quaternion = result
 
-        # OpenCV -> ROS Image
-        out_msg = self.bridge.cv2_to_imgmsg(frame, encoding='bgr8')
+                # 마커 좌표축 표시
+                cv2.drawFrameAxes(
+                    frame,
+                    self.camera_matrix,
+                    self.dist_coeffs,
+                    rvec,
+                    tvec,
+                    self.marker_length * 0.5
+                )
+
+                tvec = tvec.flatten()
+
+                # Pose 메시지 생성
+                pose_msg = Pose()
+
+                pose_msg.position.x = float(tvec[0])
+                pose_msg.position.y = float(tvec[1])
+                pose_msg.position.z = float(tvec[2])
+
+                pose_msg.orientation.x = float(quaternion[0])
+                pose_msg.orientation.y = float(quaternion[1])
+                pose_msg.orientation.z = float(quaternion[2])
+                pose_msg.orientation.w = float(quaternion[3])
+
+                # 마커 위치 및 자세 발행
+                self.pose_pub.publish(pose_msg)
+
+        # OpenCV Image -> ROS Image
+        out_msg = self.bridge.cv2_to_imgmsg(
+            frame, encoding='bgr8'
+        )
+
         out_msg.header = msg.header
-        # 결과 이미지 Publish
+
+        # 결과 영상 발행
         self.image_pub.publish(out_msg)
 
     def my_estimatePoseSingleMarkers(self, corners, ids):
-        # 마커 좌표
+
+        # 마커의 실제 3차원 좌표
         object_points = np.array([
-            [-self.marker_length / 2, self.marker_length / 2, 0],   # 좌상단 좌표
-            [self.marker_length / 2, self.marker_length / 2, 0],    # 우상단 좌표
-            [self.marker_length / 2, -self.marker_length / 2, 0],   # 우하단 좌표
-            [-self.marker_length / 2, -self.marker_length / 2, 0]   # 좌하단 좌표
+            [-self.marker_length / 2,  self.marker_length / 2, 0],
+            [ self.marker_length / 2,  self.marker_length / 2, 0],
+            [ self.marker_length / 2, -self.marker_length / 2, 0],
+            [-self.marker_length / 2, -self.marker_length / 2, 0]
         ], dtype=np.float32)
 
         if ids is not None:
             for i in range(len(ids)):
+
+                # 목표 마커 ID 확인
+                if int(ids[i][0]) != self.target_id:
+                    continue
+
                 corner = corners[i][0]
 
-                # solvePnP를 사용하여 3차원 위치 추정
-                success, rvec, tvec = cv2.solvePnP(object_points, corner, self.camera_matrix , self.dist_coeffs)
+                # 마커 위치 및 자세 추정
+                success, rvec, tvec = cv2.solvePnP(
+                    object_points,
+                    corner,
+                    self.camera_matrix,
+                    self.dist_coeffs
+                )
 
+                # 자세 추정 실패 시 건너뛰기
+                if not success:
+                    continue
+
+                # 계산 결과 유효성 확인
+                if not np.all(np.isfinite(rvec)):
+                    continue
+
+                if not np.all(np.isfinite(tvec)):
+                    continue
+
+                # 카메라 뒤쪽으로 추정된 결과 제외
+                if tvec.flatten()[2] <= 0:
+                    continue
+
+                # 회전벡터를 Quaternion으로 변환
                 R = Rotation.from_rotvec(rvec.flatten())
-                quaternion = R.as_quat() # xyzw
+                quaternion = R.as_quat()
 
-                if success:
-                    return rvec, tvec, quaternion
+                return rvec, tvec, quaternion
+
+        # 유효한 목표 마커가 없을 경우
+        return None
+
 
 def main(args=None):
     rclpy.init(args=args)
