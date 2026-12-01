@@ -49,9 +49,11 @@ def decode_board_diagnostics(data):
 class SerialSubscriber(Node):
     def __init__(self):
         super().__init__('serial_interface')
-        self.pub_robot_state = self.create_publisher(XYpos, "robot_state", 10)
+        self.pub_robot_state = self.create_publisher(XYpos, "robot_state", 1)
         self.subscription = self.create_subscription(
-            CMD, 'des_value', self.listener_callback, 10)
+            CMD, 'des_value', self.listener_callback, 1)
+            #큐 10>1로 수정함
+        
 
         self.xdes = 0.0
         self.ydes = 0.0
