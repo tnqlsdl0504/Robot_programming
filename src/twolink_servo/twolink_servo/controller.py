@@ -18,18 +18,38 @@ class Servo(Node):
         self.distance = self.declare_parameter('distance', 0.28).value
         self.minimum = np.array(self.declare_parameter('joint_min', [-1.6, -2.2]).value)
         self.maximum = np.array(self.declare_parameter('joint_max', [1.6, 2.2]).value)
-        self.speed = np.array(self.declare_parameter('joint_max_velocity', [0.30, 0.30]).value)
+        self.speed = np.array(self.declare_parameter('joint_max_velocity', [0.80, 0.80]).value)
         self.acceleration = np.array(
             self.declare_parameter('joint_max_acceleration', [1.5, 1.5]).value)
+
+        #무한 회전 가능하도록 코드 추가
+        self.continuous = self.declare_parameter(
+            'continuous_rotation', False).value
+
+        if self.continuous:
+            self.minimum = np.full(2, -np.inf)
+            self.maximum = np.full(2, np.inf)
+        #여기까지
+                
         self.filter_tau = self.declare_parameter('marker_filter_tau', 0.06).value
         self.pose_timeout = self.declare_parameter('marker_timeout', 0.15).value
         self.feedback_timeout = 0.25
         self.period = 0.025
-        for values in (self.minimum, self.maximum, self.speed, self.acceleration):
+
+        for values in (self.speed, self.acceleration):
             if values.shape != (2,) or not np.all(np.isfinite(values)):
-                raise ValueError('Joint parameters must contain two finite values')
+                raise ValueError(
+                    'Joint parameters must contain two finite values')
+
+            if not self.continuous and any(
+                    v.shape != (2,) or not np.all(np.isfinite(v))
+                    for v in (self.minimum, self.maximum)):
+                
+                raise ValueError(
+                    'Joint limits must contain two finite values')
+
         if (np.any(self.minimum >= self.maximum) or np.any(self.speed <= 0)
-                or np.any(self.speed > 0.30) or np.any(self.acceleration <= 0)):
+                or np.any(self.speed > 0.80) or np.any(self.acceleration <= 0)):
             raise ValueError('Invalid joint range, velocity or acceleration')
         if (not np.all(np.isfinite([self.filter_tau, self.pose_timeout]))
                 or min(self.filter_tau, self.pose_timeout) <= 0):
@@ -118,11 +138,27 @@ class Servo(Node):
             upper = (self.joints + lead - self.reference) / self.period
             desired_velocity = np.clip(desired_velocity, np.minimum(lower, 0.), np.maximum(upper, 0.))
 
-        braking = self.acceleration * self.period
-        forward = np.sqrt(braking**2 + 2 * self.acceleration * (self.maximum - self.reference)) - braking
-        reverse = np.sqrt(braking**2 + 2 * self.acceleration * (self.reference - self.minimum)) - braking
-        desired_velocity = np.clip(desired_velocity, -np.minimum(reverse, self.speed),
-                                   np.minimum(forward, self.speed))
+#edit 무한
+        if not self.continuous:
+            braking = self.acceleration * self.period
+
+            forward = np.sqrt(
+                braking**2 + 2 * self.acceleration
+                * (self.maximum - self.reference)
+            ) - braking
+
+            reverse = np.sqrt(
+                braking**2 + 2 * self.acceleration
+                * (self.reference - self.minimum)
+            ) - braking
+
+            desired_velocity = np.clip(
+                desired_velocity,
+                -np.minimum(reverse, self.speed),
+                np.minimum(forward, self.speed))
+            
+            #여기까지
+    
         change = self.acceleration * dt
         self.velocity += np.clip(desired_velocity - self.velocity, -change, change)
         self.reference = np.clip(self.reference + self.velocity * dt, self.minimum, self.maximum)
