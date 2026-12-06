@@ -50,7 +50,7 @@ class VirtualRobot(Node):
         now = self.get_clock().now()
         dt = np.clip((now - self.last_motion).nanoseconds * 1e-9, 0., self.plant_period)
         self.last_motion = now
-        travel = 0.30 * dt
+        travel = 0.70 * dt
         self.joints += np.clip(self.command - self.joints, -travel, travel)
 
     def exchange(self):
@@ -70,9 +70,9 @@ class VirtualRobot(Node):
         joint_msg.header.stamp = now.to_msg()
         self.joint_state.publish(joint_msg)
 
-        phase = elapsed % 24.
-        travel = np.clip((phase - 6.) / 5., 0., 1.)
-        goal = [-0.42 + 0.76 * travel, 0.70 - 0.94 * travel]
+        #phase = elapsed % 24.
+        #travel = np.clip((phase - 6.) / 5., 0., 1.)
+        goal = [0.25 + 0.08 * max(0., elapsed - 3.), -0.42]
         desired_center, desired_optical, desired_yaw = camera_pose(goal, self.mount)
         right, down, forward = desired_optical.T
         marker = desired_center + 0.28 * forward
@@ -81,7 +81,8 @@ class VirtualRobot(Node):
         center, optical, yaw = camera_pose(self.joints, self.mount)
         points = (corners - center) @ optical
         u0, v0 = self.width / 2, self.height / 2
-        visible = not 9.5 <= phase < 13.5
+        #visible = not 9.5 <= phase < 13.5
+        visible = True
         frame = np.full((self.height, self.width), 255, dtype=np.uint8)
         if visible and np.all(points[:, 2] > 0):
             projected = points[:, :2] / points[:, 2:] * self.focal + [u0, v0]

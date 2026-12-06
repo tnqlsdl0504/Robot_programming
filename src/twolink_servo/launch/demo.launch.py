@@ -12,16 +12,40 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('show_image', default_value='true'),
+
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
-                FindPackageShare('twolink_gazebo'), 'launch', 'gazebo.launch.py'])),
+                FindPackageShare('twolink_gazebo'),
+                'launch',
+                'gazebo.launch.py'
+            ])),
             launch_arguments={'use_gazebo': 'false'}.items(),
             condition=IfCondition(LaunchConfiguration('rviz')),
         ),
-        Node(package='marker_detection', executable='detection_realsense',
-             parameters=[{'marker_id': 7}], output='screen'),
-        Node(package='twolink_servo', executable='controller', output='screen'),
-        Node(package='twolink_servo', executable='virtual_robot', output='screen',
-             parameters=[{'show_image': ParameterValue(LaunchConfiguration('show_image'),
-                                                      value_type=bool)}]),
+
+        Node(
+            package='marker_detection',
+            executable='detection_realsense',
+            parameters=[{'marker_id': 7}],
+            output='screen'
+        ),
+
+        Node(
+            package='twolink_servo',
+            executable='controller',
+            parameters=[{'continuous_rotation': True}],
+            output='screen'
+        ),
+
+        Node(
+            package='twolink_servo',
+            executable='virtual_robot',
+            output='screen',
+            parameters=[{
+                'show_image': ParameterValue(
+                    LaunchConfiguration('show_image'),
+                    value_type=bool
+                )
+            }],
+        ),
     ])
