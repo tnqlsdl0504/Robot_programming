@@ -27,3 +27,9 @@ Desktop.ini
 
 # External ROS2 packages
 /src/usb_cam/
+
+build/
+install/
+log/
+__pycache__/
+*.pyc
