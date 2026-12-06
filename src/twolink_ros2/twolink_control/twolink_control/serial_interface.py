@@ -74,10 +74,10 @@ class SerialSubscriber(Node):
         self.pending_request_time = 0.0
         self.last_board_diagnostic = None
         self.last_board_diagnostic_time = None
-        self.board_diagnostics = self.declare_parameter('board_diagnostics', True).value
+        self.board_diagnostics = self.declare_parameter('board_diagnostics', False).value #true>false
         self.next_diagnostic_time = 0.0
 
-        pub_period = 0.1
+        pub_period = 0.08
         port = self.declare_parameter('port', '/dev/ttyACM0').value
         baudrate = self.declare_parameter('baudrate', 9600).value
 
@@ -93,7 +93,7 @@ class SerialSubscriber(Node):
         self.rx_thread.start()
 
         self.timer = self.create_timer(pub_period, self.tx_and_publish)
-        self.diagnostic_timer = self.create_timer(2.0, self.report_serial_status)
+    #    self.diagnostic_timer = self.create_timer(2.0, self.report_serial_status)
         self.get_logger().info(
             f'Serial connected: {port}, {baudrate} baud; '
             'joint command J + 8 float32, state request R, diagnostics D, response 32 bytes')
@@ -276,10 +276,10 @@ class SerialSubscriber(Node):
 
         x, y, xv, yv, q1, q2, q1v, q2v = state
 
-        self.get_logger().debug(
-            f"x={x:.4f}, y={y:.4f}, xv={xv:.4f}, yv={yv:.4f}, "
-            f"q1={q1:.4f}, q2={q2:.4f}, q1v={q1v:.4f}, q2v={q2v:.4f}"
-        )
+        #self.get_logger().debug(
+        #    f"x={x:.4f}, y={y:.4f}, xv={xv:.4f}, yv={yv:.4f}, "
+        #    f"q1={q1:.4f}, q2={q2:.4f}, q1v={q1v:.4f}, q2v={q2v:.4f}"
+        #)
 
         msg = XYpos()
         msg.xpos = x

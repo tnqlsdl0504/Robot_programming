@@ -39,8 +39,8 @@ class ArucoDetectorNode_Realsense(Node):
             self.camera_info_callback, qos_profile_sensor_data,
         )
 
-        self.image_pub = self.create_publisher(Image, '/aruco/image', 10)
-        self.pose_pub = self.create_publisher(Pose, '/aruco/pose', 10)
+        self.image_pub = self.create_publisher(Image, '/aruco/image', 1)
+        self.pose_pub = self.create_publisher(Pose, '/aruco/pose', 1)
 
         self.get_logger().info('ArucoDetectorNode start ~~ (Realsense)')
 
@@ -105,6 +105,8 @@ class ArucoDetectorNode_Realsense(Node):
         self.publish_image(frame, msg.header)
 
     def publish_image(self, frame, header):
+        if self.image_pub.get_subscription_count() == 0:
+            return
         out_msg = self.bridge.cv2_to_imgmsg(frame, encoding='bgr8')
         out_msg.header = header
         self.image_pub.publish(out_msg)

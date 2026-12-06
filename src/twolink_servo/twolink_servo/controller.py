@@ -31,10 +31,11 @@ class Servo(Node):
             self.maximum = np.full(2, np.inf)
         #여기까지
                 
-        self.filter_tau = self.declare_parameter('marker_filter_tau', 0.06).value
+        self.filter_tau = self.declare_parameter('marker_filter_tau', 0.02).value
         self.pose_timeout = self.declare_parameter('marker_timeout', 0.15).value
         self.feedback_timeout = 0.25
         self.period = 0.025
+
 
         for values in (self.speed, self.acceleration):
             if values.shape != (2,) or not np.all(np.isfinite(values)):
@@ -47,6 +48,7 @@ class Servo(Node):
                 
                 raise ValueError(
                     'Joint limits must contain two finite values')
+
 
         if (np.any(self.minimum >= self.maximum) or np.any(self.speed <= 0)
                 or np.any(self.speed > 0.80) or np.any(self.acceleration <= 0)):
@@ -116,9 +118,9 @@ class Servo(Node):
                           and now - self.last_feedback <= self.feedback_timeout)
         normal_length = np.linalg.norm(self.normal) if pose_fresh else 0.0
         tracking = feedback_fresh and pose_fresh and normal_length >= 0.25
-        if tracking != self.tracking:
-            self.get_logger().info('Tracking marker' if tracking else 'Decelerating to hold')
-            self.tracking = tracking
+        #if tracking != self.tracking:
+        #    self.get_logger().info('Tracking marker' if tracking else 'Decelerating to hold')
+        self.tracking = tracking
 
         if self.reference is None:
             if not tracking:
