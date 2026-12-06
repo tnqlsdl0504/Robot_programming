@@ -35,4 +35,9 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
+install(PROGRAMS
+  scripts/joint_publisher.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()
