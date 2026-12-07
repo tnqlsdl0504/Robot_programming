@@ -18,7 +18,7 @@ class Servo(Node):
         self.distance = self.declare_parameter('distance', 0.28).value
         self.minimum = np.array(self.declare_parameter('joint_min', [-1.6, -2.2]).value)
         self.maximum = np.array(self.declare_parameter('joint_max', [1.6, 2.2]).value)
-        self.speed = np.array(self.declare_parameter('joint_max_velocity', [0.80, 0.80]).value)
+        self.speed = np.array(self.declare_parameter('joint_max_velocity', [0.65, 0.65]).value)
         self.acceleration = np.array(
             self.declare_parameter('joint_max_acceleration', [1.5, 1.5]).value)
 
@@ -51,7 +51,7 @@ class Servo(Node):
 
 
         if (np.any(self.minimum >= self.maximum) or np.any(self.speed <= 0)
-                or np.any(self.speed > 0.80) or np.any(self.acceleration <= 0)):
+                or np.any(self.speed > 0.65) or np.any(self.acceleration <= 0)):
             raise ValueError('Invalid joint range, velocity or acceleration')
         if (not np.all(np.isfinite([self.filter_tau, self.pose_timeout]))
                 or min(self.filter_tau, self.pose_timeout) <= 0):
