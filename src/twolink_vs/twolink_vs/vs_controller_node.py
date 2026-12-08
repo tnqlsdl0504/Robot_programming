@@ -20,6 +20,11 @@ class VisualServoControllerNode(Node):
         self.declare_parameter('kp', 0.65)               # 비례 게인 (떨리면 0.4~0.5로 낮추기)
         self.declare_parameter('deadband', 0.008)        # 오차가 이 값(m) 이하면 정지 (떨림 방지)
         self.declare_parameter('max_step_rad', 0.07)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
+        self.declare_parameter('max_command_lead_rad', 0.18)  # 관절 피드백 대비 목표각 선행 한도
+        self.declare_parameter('normal_command_lead_rad', 0.30)  # 안정적 추종 시 상한
+        self.declare_parameter('reacquire_gap_sec', 0.15)     # 위치 메시지 공백 기준
+        self.declare_parameter('reacquire_ramp_sec', 0.5)     # 재검출 보정량 복원 시간
+        self.declare_parameter('reacquire_min_scale', 0.2)    # 재검출 첫 보정량 비율
         self.declare_parameter('marker_timeout', 0.5)    # 마커 미검출 시 유지 시간 (s)
         self.declare_parameter('q1_min', -2.6)           # 관절1 최소 각도 (rad)
         self.declare_parameter('q1_max',  2.6)           # 관절1 최대 각도 (rad)
@@ -34,12 +39,38 @@ class VisualServoControllerNode(Node):
         self.deadband = self.get_parameter('deadband').value
         self.max_step = self.get_parameter('max_step_rad').value
         self.marker_timeout = self.get_parameter('marker_timeout').value
+        self.max_command_lead = float(self.get_parameter('max_command_lead_rad').value)
+        self.normal_command_lead = float(self.get_parameter('normal_command_lead_rad').value)
+        self.reacquire_gap = float(self.get_parameter('reacquire_gap_sec').value)
+        self.reacquire_ramp = float(self.get_parameter('reacquire_ramp_sec').value)
+        self.reacquire_min_scale = float(self.get_parameter('reacquire_min_scale').value)
+        if not (math.isfinite(self.max_command_lead) and self.max_command_lead > 0
+                and math.isfinite(self.normal_command_lead)
+                and self.max_command_lead <= self.normal_command_lead
+                and math.isfinite(self.reacquire_gap) and self.reacquire_gap > 0
+                and math.isfinite(self.reacquire_ramp) and self.reacquire_ramp > 0
+                and 0.0 < self.reacquire_min_scale <= 1.0):
+            raise ValueError('Invalid command-lead or reacquisition parameters')
         self.q1_min = self.get_parameter('q1_min').value
         self.q1_max = self.get_parameter('q1_max').value
         self.q2_min = self.get_parameter('q2_min').value
         self.q2_max = self.get_parameter('q2_max').value
 
+        # Bounds must be explicitly verified on the assembled robot. Never infer
+        # continuous rotation from an encoder or a motor's nominal travel.
+        if not (all(math.isfinite(v) for v in (self.q1_min, self.q1_max, self.q2_min, self.q2_max))
+                and self.q1_min < self.q1_max and self.q2_min < self.q2_max):
+            raise ValueError('Finite ordered joint travel bounds are required')
+        # Opt in to periodic IK only when the feedback and command protocol are
+        # confirmed to carry continuous, unwrapped radians. Default v9 behavior.
+        self.declare_parameter('continuous_angle_protocol_verified', False)
+        self.periodic_ik = bool(self.get_parameter('continuous_angle_protocol_verified').value)
+        if not self.periodic_ik and (self.q1_min < -math.pi or self.q1_max > math.pi
+                                     or self.q2_min < -math.pi or self.q2_max > math.pi):
+            raise ValueError('Extended travel requires verified continuous angle protocol')
+
         # 상태 변수
+        self.last_state_time = None
         self.has_robot_state = False
         self.q1_cur = 0.0
         self.q2_cur = math.pi / 2.0
@@ -48,6 +79,7 @@ class VisualServoControllerNode(Node):
 
         self.latest_marker = None
         self.last_marker_time = None
+        self.reacquire_start = None
 
         # 구독자
         self.state_sub = self.create_subscription(
@@ -72,6 +104,7 @@ class VisualServoControllerNode(Node):
         )
 
     def state_callback(self, msg: XYpos):
+        self.last_state_time = self.get_clock().now()
         self.q1_cur = float(msg.qpos1)
         self.q2_cur = float(msg.qpos2)
         if not self.has_robot_state:
@@ -84,13 +117,64 @@ class VisualServoControllerNode(Node):
             )
 
     def marker_callback(self, msg: PoseStamped):
+        now = self.get_clock().now()
+        if self.last_marker_time is None or (now - self.last_marker_time).nanoseconds * 1e-9 >= self.reacquire_gap:
+            self.reacquire_start = now
         self.latest_marker = msg
-        self.last_marker_time = self.get_clock().now()
+        self.last_marker_time = now
+
+    def reacquire_scale(self):
+        # 최신 실제 수신 시각 기준: 미검출 중에는 보정 비율을 추가로 높이지 않는다.
+        if self.reacquire_start is None or self.last_marker_time is None:
+            return 1.0
+        elapsed = (self.last_marker_time - self.reacquire_start).nanoseconds * 1e-9
+        fraction = self.clamp(elapsed / self.reacquire_ramp, 0.0, 1.0)
+        return self.reacquire_min_scale + (1.0 - self.reacquire_min_scale) * fraction
+
+    def smooth_fraction(self, value, low, high):
+        t = self.clamp((value - low) / (high - low), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    def command_lead_limit(self, now, depth):
+        # v8의 보수적 한도는 근거리/재검출/오래된 피드백에서 그대로 유지.
+        if (self.last_state_time is None or self.last_marker_time is None
+                or self.reacquire_start is None or not math.isfinite(depth)):
+            return self.max_command_lead
+        state_age = (now - self.last_state_time).nanoseconds * 1e-9
+        marker_age = (now - self.last_marker_time).nanoseconds * 1e-9
+        tracked = (self.last_marker_time - self.reacquire_start).nanoseconds * 1e-9
+        if state_age < 0 or marker_age < 0 or tracked < 0:
+            return self.max_command_lead
+        depth_factor = self.smooth_fraction(depth, 0.25, 0.30)
+        state_factor = 1.0 - self.smooth_fraction(state_age, 0.10, 0.15)
+        marker_factor = 1.0 - self.smooth_fraction(marker_age, 0.06, 0.15)
+        # 기존 Kp 램프가 끝난 뒤 0.2초간 선행 허용량을 서서히 확대.
+        track_factor = self.smooth_fraction(tracked, self.reacquire_ramp,
+                                            self.reacquire_ramp + 0.20)
+        factor = min(depth_factor, state_factor, marker_factor, track_factor)
+        return self.max_command_lead + (self.normal_command_lead - self.max_command_lead) * factor
+
+    def limited_command(self, previous, target, measured, lo, hi, lead=None):
+        # IK 목표를 실제 피드백 주변으로 제한하되, 원본 1주기 최대 변화량은 보존한다.
+        # 피드백이 급변해 이전 명령이 범위 밖이면 최대 변화량 내에서 범위로 복귀한다.
+        lead = self.max_command_lead if lead is None else lead
+        lower = max(lo, measured - lead)
+        upper = min(hi, measured + lead)
+        if lower > upper:
+            bounded = self.clamp(measured, lo, hi)
+        else:
+            bounded = self.clamp(target, lower, upper)
+        return self.step_limit(previous, bounded, self.max_step)
 
     def forward_kinematics(self, q1: float, q2: float):
         x = self.L1 * math.cos(q1) + self.L2 * math.cos(q1 + q2)
         y = self.L1 * math.sin(q1) + self.L2 * math.sin(q1 + q2)
         return x, y
+
+    @staticmethod
+    def nearest_equivalent(angle, reference):
+        # For continuous radian feedback, lift an IK angle to the nearest turn.
+        return angle + 2.0 * math.pi * round((reference - angle) / (2.0 * math.pi))
 
     def inverse_kinematics(self, x: float, y: float, q1_ref: float, q2_ref: float):
         # 작업공간 반경 클램핑 (특이점 방지 여유 5mm)
@@ -120,6 +204,9 @@ class VisualServoControllerNode(Node):
             # 각도 정규화 (-pi ~ pi)
             q1 = math.atan2(math.sin(q1), math.cos(q1))
             q2 = math.atan2(math.sin(q2), math.cos(q2))
+            if self.periodic_ik:
+                q1 = self.nearest_equivalent(q1, q1_ref)
+                q2 = self.nearest_equivalent(q2, q2_ref)
             dist = abs(q1 - q1_ref) + abs(q2 - q2_ref)
             candidates.append((dist, q1, q2))
 
@@ -178,8 +265,9 @@ class VisualServoControllerNode(Node):
             dx_base = math.cos(theta_cam) * e_fwd - math.sin(theta_cam) * e_lat
             dy_base = math.sin(theta_cam) * e_fwd + math.cos(theta_cam) * e_lat
 
-            x_des = x_ee + self.kp * dx_base
-            y_des = y_ee + self.kp * dy_base
+            kp_effective = self.kp * self.reacquire_scale()
+            x_des = x_ee + kp_effective * dx_base
+            y_des = y_ee + kp_effective * dy_base
 
             # 역기구학 계산
             q1_ik, q2_ik = self.inverse_kinematics(x_des, y_des, self.q1_cmd, self.q2_cmd)
@@ -188,8 +276,9 @@ class VisualServoControllerNode(Node):
             q1_ik = self.clamp(q1_ik, self.q1_min, self.q1_max)
             q2_ik = self.clamp(q2_ik, self.q2_min, self.q2_max)
 
-            self.q1_cmd = self.step_limit(self.q1_cmd, q1_ik, self.max_step)
-            self.q2_cmd = self.step_limit(self.q2_cmd, q2_ik, self.max_step)
+            lead = self.command_lead_limit(now, zc)
+            self.q1_cmd = self.limited_command(self.q1_cmd, q1_ik, self.q1_cur, self.q1_min, self.q1_max, lead)
+            self.q2_cmd = self.limited_command(self.q2_cmd, q2_ik, self.q2_cur, self.q2_min, self.q2_max, lead)
 
         # /des_value 발행 (관절각 rad 단위)
         cmd_msg = CMD()

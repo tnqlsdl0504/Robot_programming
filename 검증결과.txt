@@ -1,0 +1,12 @@
+v11 검증: 로봇/시리얼 장치 미접속
+- v10 배포 controller 및 aruco 파일과 v10 실측 ZIP 내 파일 바이트 일치.
+- v11 twolink_vs 전체 파일 v10과 바이트 일치.
+- 설치 시리얼 소스 SHA256: 2eb233650a67ad9eadd95b3c61440c54caa0f82ba641a20fcb29800959edc01a
+- test_serial_feedback.py: PASS, 유효 R 이벤트, 실행기 발행, 중복 제외, D/NaN 제외, guard 실패 fallback, 최신 상태 사용, 명령 바이트 일치, 500ms 재시도, 정지 콜백.
+- test_controller_mock.py: PASS
+- test_adaptive_lead.py: PASS
+- test_periodic_ik.py: PASS
+- test_vision_mock.py: PASS
+- Python AST 전체, bash -n run.sh: PASS
+- 실제 ROS2 Lyrical 실행, 실제 통신 지연 및 로봇 동작: 미검증.
+- v10의 RX→publish 대기시간은 직접 측정된 바 없음. 실물 성능 향상율 미확정.

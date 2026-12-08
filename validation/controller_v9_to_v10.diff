@@ -1,0 +1,53 @@
+--- v9/vs_controller_node.py
++++ v10/vs_controller_node.py
+@@ -21,7 +21,7 @@
+         self.declare_parameter('deadband', 0.008)        # 오차가 이 값(m) 이하면 정지 (떨림 방지)
+         self.declare_parameter('max_step_rad', 0.07)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
+         self.declare_parameter('max_command_lead_rad', 0.18)  # 관절 피드백 대비 목표각 선행 한도
+-        self.declare_parameter('normal_command_lead_rad', 0.24)  # 안정적 추종 시 상한
++        self.declare_parameter('normal_command_lead_rad', 0.30)  # 안정적 추종 시 상한
+         self.declare_parameter('reacquire_gap_sec', 0.15)     # 위치 메시지 공백 기준
+         self.declare_parameter('reacquire_ramp_sec', 0.5)     # 재검출 보정량 복원 시간
+         self.declare_parameter('reacquire_min_scale', 0.2)    # 재검출 첫 보정량 비율
+@@ -56,6 +56,19 @@
+         self.q2_min = self.get_parameter('q2_min').value
+         self.q2_max = self.get_parameter('q2_max').value
+ 
++        # Bounds must be explicitly verified on the assembled robot. Never infer
++        # continuous rotation from an encoder or a motor's nominal travel.
++        if not (all(math.isfinite(v) for v in (self.q1_min, self.q1_max, self.q2_min, self.q2_max))
++                and self.q1_min < self.q1_max and self.q2_min < self.q2_max):
++            raise ValueError('Finite ordered joint travel bounds are required')
++        # Opt in to periodic IK only when the feedback and command protocol are
++        # confirmed to carry continuous, unwrapped radians. Default v9 behavior.
++        self.declare_parameter('continuous_angle_protocol_verified', False)
++        self.periodic_ik = bool(self.get_parameter('continuous_angle_protocol_verified').value)
++        if not self.periodic_ik and (self.q1_min < -math.pi or self.q1_max > math.pi
++                                     or self.q2_min < -math.pi or self.q2_max > math.pi):
++            raise ValueError('Extended travel requires verified continuous angle protocol')
++
+         # 상태 변수
+         self.last_state_time = None
+         self.has_robot_state = False
+@@ -158,6 +171,11 @@
+         y = self.L1 * math.sin(q1) + self.L2 * math.sin(q1 + q2)
+         return x, y
+ 
++    @staticmethod
++    def nearest_equivalent(angle, reference):
++        # For continuous radian feedback, lift an IK angle to the nearest turn.
++        return angle + 2.0 * math.pi * round((reference - angle) / (2.0 * math.pi))
++
+     def inverse_kinematics(self, x: float, y: float, q1_ref: float, q2_ref: float):
+         # 작업공간 반경 클램핑 (특이점 방지 여유 5mm)
+         r = math.hypot(x, y)
+@@ -186,6 +204,9 @@
+             # 각도 정규화 (-pi ~ pi)
+             q1 = math.atan2(math.sin(q1), math.cos(q1))
+             q2 = math.atan2(math.sin(q2), math.cos(q2))
++            if self.periodic_ik:
++                q1 = self.nearest_equivalent(q1, q1_ref)
++                q2 = self.nearest_equivalent(q2, q2_ref)
+             dist = abs(q1 - q1_ref) + abs(q2 - q2_ref)
+             candidates.append((dist, q1, q2))
+ 
