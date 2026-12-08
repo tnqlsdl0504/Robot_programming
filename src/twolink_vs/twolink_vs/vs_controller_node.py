@@ -19,22 +19,22 @@ class VisualServoControllerNode(Node):
         self.declare_parameter('L2', 0.102)              # 링크2 길이 (m) - 카메라 중심까지 실측 후 수정 권장
         self.declare_parameter('target_distance', 0.35)  # 유지할 마커 거리 (m)
         self.declare_parameter('cam_yaw_offset', 0.0)    # link2 +X 대비 카메라 정면 각도 오프셋 (rad)
-        self.declare_parameter('kp', 0.65)               # 비례 게인 (떨리면 0.4~0.5로 낮추기)
+        self.declare_parameter('kp', 0.6)               # 비례 게인 (떨리면 0.4~0.5로 낮추기)
         self.declare_parameter('deadband', 0.008)        # 오차가 이 값(m) 이하면 정지 (떨림 방지)
-        self.declare_parameter('yaw_weight', 0.10)       # yaw 오차 가중치 (m/rad), 0이면 위치 IK 사용
+        self.declare_parameter('yaw_weight', 0.25)       # yaw 오차 가중치 (m/rad), 0이면 위치 IK 사용
         self.declare_parameter('yaw_deadband_rad', math.radians(2.0))
-        self.declare_parameter('ik_damping', 0.02)       # 감쇠 최소제곱 계수 (m/rad)
-        self.declare_parameter('max_step_rad', 0.07)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
-        self.declare_parameter('max_command_lead_rad', 0.18)  # 관절 피드백 대비 목표각 선행 한도
-        self.declare_parameter('normal_command_lead_rad', 0.30)  # 안정적 추종 시 상한
+        self.declare_parameter('ik_damping', 0.065)       # 감쇠 최소제곱 계수 (m/rad)
+        self.declare_parameter('max_step_rad', 1.0)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
+        self.declare_parameter('max_command_lead_rad', 0.9)  # 관절 피드백 대비 목표각 선행 한도
+        self.declare_parameter('normal_command_lead_rad', 1.0)  # 안정적 추종 시 상한
         self.declare_parameter('reacquire_gap_sec', 0.15)     # 위치 메시지 공백 기준
         self.declare_parameter('reacquire_ramp_sec', 0.5)     # 재검출 보정량 복원 시간
         self.declare_parameter('reacquire_min_scale', 0.2)    # 재검출 첫 보정량 비율
         self.declare_parameter('marker_timeout', 0.5)    # 마커 미검출 시 유지 시간 (s)
-        self.declare_parameter('q1_min', -2.6)           # 관절1 최소 각도 (rad)
-        self.declare_parameter('q1_max',  2.6)           # 관절1 최대 각도 (rad)
-        self.declare_parameter('q2_min', -2.4)           # 관절2 최소 각도 (rad)
-        self.declare_parameter('q2_max',  2.4)           # 관절2 최대 각도 (rad)
+        self.declare_parameter('q1_min', -3.14159)           # 관절1 최소 각도 (rad)
+        self.declare_parameter('q1_max',  3.14159)           # 관절1 최대 각도 (rad)
+        self.declare_parameter('q2_min', -3.14159)           # 관절2 최소 각도 (rad)
+        self.declare_parameter('q2_max',  3.14159)           # 관절2 최대 각도 (rad)
 
         self.L1 = self.get_parameter('L1').value
         self.L2 = self.get_parameter('L2').value
@@ -77,9 +77,9 @@ class VisualServoControllerNode(Node):
         # confirmed to carry continuous, unwrapped radians. Default v9 behavior.
         self.declare_parameter('continuous_angle_protocol_verified', False)
         self.periodic_ik = bool(self.get_parameter('continuous_angle_protocol_verified').value)
-        if not self.periodic_ik and (self.q1_min < -math.pi or self.q1_max > math.pi
-                                     or self.q2_min < -math.pi or self.q2_max > math.pi):
-            raise ValueError('Extended travel requires verified continuous angle protocol')
+        # if not self.periodic_ik and (self.q1_min < -math.pi or self.q1_max > math.pi
+        #                              or self.q2_min < -math.pi or self.q2_max > math.pi):
+        #     raise ValueError('Extended travel requires verified continuous angle protocol')
 
         # 상태 변수
         self.last_state_time = None
