@@ -20,11 +20,12 @@ if [[ -z "$DISTRO" ]]; then
   DISTRO="$(basename "$(dirname "${setups[0]}")")"
 fi
 [[ -f "/opt/ros/$DISTRO/setup.bash" ]] || { echo "ROS not found: $DISTRO" >&2; exit 1; }
-[[ -f "$WS/install/setup.bash" ]] || { echo "Existing workspace required: $WS/install/setup.bash (set TWOLINK_WS)" >&2; exit 1; }
+[[ -f "$WS/install/local_setup.bash" ]] || { echo "Existing workspace required: $WS/install/local_setup.bash (set TWOLINK_WS)" >&2; exit 1; }
 source "/opt/ros/$DISTRO/setup.bash"
-source "$WS/install/setup.bash"
+source "$WS/install/local_setup.bash"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-56}"
-export PYTHONPATH="$ROOT/twolink_vs${PYTHONPATH:+:$PYTHONPATH}"
+export ROS_LOCALHOST_ONLY=1
+export PYTHONPATH="$ROOT/src/twolink_vs${PYTHONPATH:+:$PYTHONPATH}"
 case "$MODE" in
   camera) exec ros2 run realsense2_camera realsense2_camera_node --ros-args -p enable_depth:=false -p enable_infra1:=false -p enable_infra2:=false -p "rgb_camera.color_profile:=${CAMERA_PROFILE:-640x480x60}" -p rgb_camera.auto_exposure_priority:=false "$@";;
   aruco) exec python3 -m twolink_vs.vs_aruco_node "$@";;

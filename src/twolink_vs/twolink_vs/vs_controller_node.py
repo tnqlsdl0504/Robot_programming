@@ -1,4 +1,6 @@
 import math
+
+import numpy as np
 import rclpy
 from rclpy.node import Node
 
@@ -19,6 +21,9 @@ class VisualServoControllerNode(Node):
         self.declare_parameter('cam_yaw_offset', 0.0)    # link2 +X 대비 카메라 정면 각도 오프셋 (rad)
         self.declare_parameter('kp', 0.65)               # 비례 게인 (떨리면 0.4~0.5로 낮추기)
         self.declare_parameter('deadband', 0.008)        # 오차가 이 값(m) 이하면 정지 (떨림 방지)
+        self.declare_parameter('yaw_weight', 0.10)       # yaw 오차 가중치 (m/rad), 0이면 위치 IK 사용
+        self.declare_parameter('yaw_deadband_rad', math.radians(2.0))
+        self.declare_parameter('ik_damping', 0.02)       # 감쇠 최소제곱 계수 (m/rad)
         self.declare_parameter('max_step_rad', 0.07)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
         self.declare_parameter('max_command_lead_rad', 0.18)  # 관절 피드백 대비 목표각 선행 한도
         self.declare_parameter('normal_command_lead_rad', 0.30)  # 안정적 추종 시 상한
@@ -37,6 +42,13 @@ class VisualServoControllerNode(Node):
         self.cam_yaw_offset = self.get_parameter('cam_yaw_offset').value
         self.kp = self.get_parameter('kp').value
         self.deadband = self.get_parameter('deadband').value
+        self.yaw_weight = self.get_parameter('yaw_weight').value
+        self.yaw_deadband = self.get_parameter('yaw_deadband_rad').value
+        self.ik_damping = self.get_parameter('ik_damping').value
+        if not (math.isfinite(self.yaw_weight) and self.yaw_weight >= 0.0
+                and 0.0 <= self.yaw_deadband < math.pi
+                and math.isfinite(self.ik_damping) and self.ik_damping > 0.0):
+            raise ValueError('Invalid yaw weight, yaw deadband, or IK damping')
         self.max_step = self.get_parameter('max_step_rad').value
         self.marker_timeout = self.get_parameter('marker_timeout').value
         self.max_command_lead = float(self.get_parameter('max_command_lead_rad').value)
@@ -214,6 +226,42 @@ class VisualServoControllerNode(Node):
         _, best_q1, best_q2 = candidates[0]
         return best_q1, best_q2
 
+    @staticmethod
+    def marker_yaw_error(orientation):
+        qx, qy, qz, qw = orientation.x, orientation.y, orientation.z, orientation.w
+        norm = math.hypot(qx, qy, qz, qw)
+        if not math.isfinite(norm) or norm < 1e-6:
+            return None
+        qx, qy, qz, qw = qx / norm, qy / norm, qz / norm, qw / norm
+
+        # 마커 +Z를 optical 좌표계로 회전한 뒤 수평면(XZ)에 투영한다.
+        nx = 2.0 * (qx * qz + qw * qy)
+        nz = 1.0 - 2.0 * (qx * qx + qy * qy)
+        if math.hypot(nx, nz) < 1e-3:
+            return None
+        # 카메라 +Z가 마커 법선과 반대 방향이면 정렬된다. 좌측 회전이 양수.
+        return math.atan2(nx, -nz)
+
+    def pose_joint_step(self, theta_cam, xc, zc, e_fwd, e_lat, e_yaw):
+        q1 = self.q1_cur
+        q12 = q1 + self.q2_cur
+        c, s = math.cos(theta_cam), math.sin(theta_cam)
+        jx2 = -self.L2 * math.sin(q12)
+        jy2 = self.L2 * math.cos(q12)
+        jx = np.array([-self.L1 * math.sin(q1) + jx2, jx2])
+        jy = np.array([self.L1 * math.cos(q1) + jy2, jy2])
+        j_yaw = np.ones(2)
+
+        # 카메라 회전에 따른 마커 좌표 변화에는 deadband 이전의 xc, zc를 쓴다.
+        j_fwd = c * jx + s * jy + xc * j_yaw
+        j_lat = -s * jx + c * jy + zc * j_yaw
+        jacobian = np.vstack((j_fwd, j_lat, self.yaw_weight * j_yaw))
+        error = np.array([e_fwd, e_lat, self.yaw_weight * e_yaw])
+        return np.linalg.solve(
+            jacobian.T @ jacobian + self.ik_damping**2 * np.eye(2),
+            jacobian.T @ error,
+        )
+
     def clamp(self, val: float, lo: float, hi: float) -> float:
         return max(lo, min(hi, val))
 
@@ -261,16 +309,23 @@ class VisualServoControllerNode(Node):
             if abs(e_lat) < self.deadband:
                 e_lat = 0.0
 
-            # 베이스 좌표계로 오차 변환
-            dx_base = math.cos(theta_cam) * e_fwd - math.sin(theta_cam) * e_lat
-            dy_base = math.sin(theta_cam) * e_fwd + math.cos(theta_cam) * e_lat
-
             kp_effective = self.kp * self.reacquire_scale()
-            x_des = x_ee + kp_effective * dx_base
-            y_des = y_ee + kp_effective * dy_base
+            e_yaw = None
+            if self.yaw_weight > 0.0:
+                e_yaw = self.marker_yaw_error(self.latest_marker.pose.orientation)
 
-            # 역기구학 계산
-            q1_ik, q2_ik = self.inverse_kinematics(x_des, y_des, self.q1_cmd, self.q2_cmd)
+            if e_yaw is None:
+                dx_base = math.cos(theta_cam) * e_fwd - math.sin(theta_cam) * e_lat
+                dy_base = math.sin(theta_cam) * e_fwd + math.cos(theta_cam) * e_lat
+                x_des = x_ee + kp_effective * dx_base
+                y_des = y_ee + kp_effective * dy_base
+                q1_ik, q2_ik = self.inverse_kinematics(x_des, y_des, self.q1_cmd, self.q2_cmd)
+            else:
+                if abs(e_yaw) < self.yaw_deadband:
+                    e_yaw = 0.0
+                dq1, dq2 = self.pose_joint_step(theta_cam, xc, zc, e_fwd, e_lat, e_yaw)
+                q1_ik = self.q1_cur + kp_effective * dq1
+                q2_ik = self.q2_cur + kp_effective * dq2
 
             # 관절 한계 및 1주기당 변화량 제한 적용
             q1_ik = self.clamp(q1_ik, self.q1_min, self.q1_max)
