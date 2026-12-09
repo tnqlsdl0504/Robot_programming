@@ -1,0 +1,91 @@
+--- captured_v10/installed_serial_interface.py
++++ serial_feedback_v11.py
+@@ -2,6 +2,7 @@
+ import math
+ import rclpy
+ from rclpy.node import Node
++from rcl_interfaces.msg import ParameterDescriptor
+ from twolink_msgs.msg import XYpos, CMD
+ import serial
+ import struct
+@@ -79,6 +80,15 @@
+         # not answering R. Older firmware falls back to R after its first reply.
+         self.next_diagnostic_time = 0.0
+ 
++        # v11: wake the ROS executor as soon as a valid R reply is decoded.
++        # Timer fallback and packet-number deduplication are preserved.
++        self.declare_parameter('v11_feedback_on_receive', True, descriptor=ParameterDescriptor(read_only=True))
++        self.feedback_guard = self.create_guard_condition(self.publish_latest_state)
++        self.guard_error_reported = False
++        self.publish_delay_count = 0
++        self.publish_delay_total = 0.0
++        self.publish_delay_max = 0.0
++
+         # 34-byte command/request + 32-byte response fit within 9600 baud at 10 Hz.
+         pub_period = 0.1
+         port = self.declare_parameter('port', '/dev/ttyACM0').value
+@@ -146,6 +156,15 @@
+             else:
+                 self.get_logger().info(status)
+ 
++        if self.publish_delay_count:
++            self.get_logger().info(
++                f'V11 RX-to-ROS publish start: n={self.publish_delay_count}, '
++                f'mean={1000*self.publish_delay_total/self.publish_delay_count:.2f}ms, '
++                f'max={1000*self.publish_delay_max:.2f}ms (host only)')
++            self.publish_delay_count = 0
++            self.publish_delay_total = 0.0
++            self.publish_delay_max = 0.0
++
+         if board is not None:
+             motors = board['motors']
+             motor_text = []
+@@ -225,6 +244,14 @@
+                     self.rx_packets += 1
+                     self.last_packet_time = time.monotonic()
+                 self.pending_request = None
++            if values is not None and not self.stop_event.is_set():
++                try:
++                    self.feedback_guard.trigger()
++                except Exception as e:
++                    # Existing timer remains a fallback, including shutdown races.
++                    if not self.stop_event.is_set() and not self.guard_error_reported:
++                        self.guard_error_reported = True
++                        self.get_logger().warning(f'Feedback guard unavailable; timer fallback: {e}')
+ 
+     # ---------------- RX 스레드 ----------------
+     def rx_loop(self):
+@@ -291,10 +318,18 @@
+                 self.get_logger().error(f"TX error: {e}")
+                 return
+ 
+-        # 2) 가장 최근 상태값을 읽어와서 publish
++        # Existing timer remains a fallback. Both paths run in the default
++        # mutually-exclusive callback group on the single-threaded executor.
++        self.publish_latest_state()
++
++    def publish_latest_state(self):
++        # RX thread only updates the cache; it never publishes directly.
++        if self.stop_event.is_set():
++            return
+         with self.state_lock:
+             state = self.last_state
+             packet_number = self.rx_packets
++            packet_time = self.last_packet_time
+ 
+         if state is None or packet_number == self.last_published_packet:
+             # Publish only newly received state, not stale cached feedback.
+@@ -316,8 +351,13 @@
+         msg.qpos2 = q2
+         msg.qvel1 = q1v
+         msg.qvel2 = q2v
++        publish_time = time.monotonic()
+         self.pub_robot_state.publish(msg)
+         self.last_published_packet = packet_number
++        delay = max(0.0, publish_time - packet_time)
++        self.publish_delay_count += 1
++        self.publish_delay_total += delay
++        self.publish_delay_max = max(self.publish_delay_max, delay)
+ 
+     # ---------------- ROS 콜백 ----------------
+     def listener_callback(self, cmd: CMD):
