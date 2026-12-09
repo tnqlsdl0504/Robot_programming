@@ -65,6 +65,24 @@ class VisualServoControllerNode(Node):
         # confirmed to carry continuous, unwrapped radians. Default v9 behavior.
         self.declare_parameter('continuous_angle_protocol_verified', False)
         self.periodic_ik = bool(self.get_parameter('continuous_angle_protocol_verified').value)
+        # Optional bounded single revolution in the existing signed-radian protocol.
+        # This flag is a human verification assertion, not an automatic hardware test.
+        self.declare_parameter('single_turn_360_verified', False)
+        self.single_turn_360 = bool(self.get_parameter('single_turn_360_verified').value)
+        self.single_turn_fault = False
+        self.single_turn_previous_raw = None
+        if self.single_turn_360:
+            if self.periodic_ik:
+                raise ValueError('Single-turn and continuous-turn modes are mutually exclusive')
+            # Keep the signed absolute position convention actually seen on this robot.
+            # A 1 urad inward margin also prevents float32 serialization exceeding pi.
+            limit = math.pi - 1e-6
+            self.q1_min = self.q2_min = -limit
+            self.q1_max = self.q2_max = limit
+            # Nearest equivalent is computed BEFORE the existing hard-bound clamp.
+            # An equivalent outside this interval approaches the endpoint, never wraps.
+            self.periodic_ik = True
+            self.get_logger().info('Verified single-turn mode: signed [-pi,+pi], no multi-turn commands')
         if not self.periodic_ik and (self.q1_min < -math.pi or self.q1_max > math.pi
                                      or self.q2_min < -math.pi or self.q2_max > math.pi):
             raise ValueError('Extended travel requires verified continuous angle protocol')
@@ -104,9 +122,25 @@ class VisualServoControllerNode(Node):
         )
 
     def state_callback(self, msg: XYpos):
+        q1, q2 = float(msg.qpos1), float(msg.qpos2)
+        if self.single_turn_360:
+            if self.single_turn_fault:
+                return
+            # An unexpected encoder wrap/reset or a value outside the agreed native
+            # interval invalidates the verified absolute-angle assumption.
+            previous = self.single_turn_previous_raw
+            if (not all(math.isfinite(q) and abs(q) <= math.pi + 1e-6 for q in (q1, q2))
+                    or (previous is not None and any(abs(q - p) > math.pi
+                                                   for q, p in zip((q1, q2), previous)))):
+                self.single_turn_fault = True
+                self.get_logger().error('Single-turn feedback inconsistent: no new goals. Physically stop robot; serial may retain last goal.')
+                return
+            self.single_turn_previous_raw = (q1, q2)
+            q1 = self.clamp(q1, self.q1_min, self.q1_max)
+            q2 = self.clamp(q2, self.q2_min, self.q2_max)
         self.last_state_time = self.get_clock().now()
-        self.q1_cur = float(msg.qpos1)
-        self.q2_cur = float(msg.qpos2)
+        self.q1_cur = q1
+        self.q2_cur = q2
         if not self.has_robot_state:
             # 최초 수신 시 현재 위치를 초기 명령으로 동기화 (급발진 방지)
             self.q1_cmd = self.q1_cur
@@ -226,7 +260,7 @@ class VisualServoControllerNode(Node):
         return target
 
     def control_loop(self):
-        if not self.has_robot_state:
+        if not self.has_robot_state or self.single_turn_fault:
             return
 
         now = self.get_clock().now()

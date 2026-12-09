@@ -39,7 +39,7 @@ case "$MODE" in
   view) exec ros2 run rqt_image_view rqt_image_view "$@";;
   controller)
     printf '%s\n' 'Confirm physical emergency stop, clear workspace, authorized robot initialization, and no competing controller.'
-    read -r -p 'Type START to enable v11 (unchanged v10) FK/IK (adaptive command lead and v8 reacquisition ramp): ' answer
+    read -r -p 'Type START to enable v11_360 FK/IK (adaptive command lead and v8 reacquisition ramp): ' answer
     [[ "$answer" == START ]] || exit 1
     exec python3 -m twolink_vs.vs_controller_node "$@";;
 esac

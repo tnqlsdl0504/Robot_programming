@@ -60,7 +60,7 @@ def stop(p):
     except ProcessLookupError: pass
 
 def main():
-    root=pathlib.Path.home()/('v11_diagnostics_'+datetime.now().strftime('%Y%m%d_%H%M%S')); root.mkdir()
+    root=pathlib.Path.home()/('v11_360_diagnostics_'+datetime.now().strftime('%Y%m%d_%H%M%S')); root.mkdir()
     print('Saving to',root,flush=True)
     (root/'environment.json').write_text(json.dumps({k:os.environ.get(k) for k in ['ROS_DISTRO','ROS_DOMAIN_ID','ROS_AUTOMATIC_DISCOVERY_RANGE','RMW_IMPLEMENTATION','ROS_LOCALHOST_ONLY']},indent=2))
     topics=capture(root,'topic_list.txt',['ros2','topic','list','-t'])
