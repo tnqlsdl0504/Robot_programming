@@ -21,9 +21,9 @@ class VisualServoControllerNode(Node):
         self.declare_parameter('cam_yaw_offset', 0.0)    # link2 +X 대비 카메라 정면 각도 오프셋 (rad)
         self.declare_parameter('kp', 0.6)               # 비례 게인 (떨리면 0.4~0.5로 낮추기)
         self.declare_parameter('deadband', 0.008)        # 오차가 이 값(m) 이하면 정지 (떨림 방지)
-        self.declare_parameter('yaw_weight', 0.25)       # yaw 오차 가중치 (m/rad), 0이면 위치 IK 사용
+        self.declare_parameter('yaw_weight', 0.2)       # yaw 오차 가중치 (m/rad), 0이면 위치 IK 사용
         self.declare_parameter('yaw_deadband_rad', math.radians(2.0))
-        self.declare_parameter('ik_damping', 0.065)       # 감쇠 최소제곱 계수 (m/rad)
+        self.declare_parameter('ik_damping', 0.04)       # 감쇠 최소제곱 계수 (m/rad)
         self.declare_parameter('max_step_rad', 1.0)     # 1주기당 최대 관절 변화량 (rad, 안전 제한)
         self.declare_parameter('max_command_lead_rad', 0.9)  # 관절 피드백 대비 목표각 선행 한도
         self.declare_parameter('normal_command_lead_rad', 1.0)  # 안정적 추종 시 상한

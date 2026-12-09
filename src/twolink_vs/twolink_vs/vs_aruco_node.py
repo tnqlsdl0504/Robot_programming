@@ -213,14 +213,17 @@ class VisualServoArucoNode(Node):
 
 
 def main(args=None):
+    from rclpy.executors import ExternalShutdownException
+
     rclpy.init(args=args)
     node = VisualServoArucoNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
-    node.destroy_node()
-    rclpy.shutdown()
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
